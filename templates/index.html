@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mi Archivo</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header>
+  <h1>📁 Mi Archivo</h1>
+  <p>Tu música, fotos, videos y documentos. Todo tuyo, sin suscripciones.</p>
+</header>
+
+<main>
+  {% with messages = get_flashed_messages() %}
+    {% if messages %}
+      <div class="aviso">{{ messages[0] }}</div>
+    {% endif %}
+  {% endwith %}
+
+  <section class="subir">
+    <form action="/subir" method="post" enctype="multipart/form-data">
+      <label class="drop">
+        <span>＋ Subir archivos</span>
+        <small>Fotos, videos, música, documentos... puedes elegir varios a la vez</small>
+        <input type="file" name="archivos" multiple required>
+      </label>
+      <button type="submit">Guardar en Mi Archivo</button>
+    </form>
+  </section>
+
+  <section class="filtros">
+    <form method="get" class="buscador">
+      <input type="search" name="q" placeholder="Buscar por nombre..." value="{{ q }}">
+      <input type="hidden" name="filtro" value="{{ filtro }}">
+      <button type="submit">Buscar</button>
+    </form>
+    <div class="pastillas">
+      {% for f, etiqueta in [('todos','Todo'), ('foto','📷 Fotos'), ('video','🎬 Videos'), ('musica','🎵 Música'), ('documento','📄 Documentos'), ('otro','📦 Otros')] %}
+        <a href="/?filtro={{ f }}{% if q %}&q={{ q }}{% endif %}" class="{{ 'activo' if filtro == f else '' }}">{{ etiqueta }}</a>
+      {% endfor %}
+    </div>
+  </section>
+
+  {% if archivos %}
+  <section class="grid">
+    {% for a in archivos %}
+    <article class="tarjeta">
+      {% if a.tipo == 'foto' %}
+        <img src="/archivos/{{ a.nombre_guardado }}" alt="{{ a.nombre_original }}" loading="lazy">
+      {% elif a.tipo == 'video' %}
+        <video src="/archivos/{{ a.nombre_guardado }}" controls preload="metadata"></video>
+      {% elif a.tipo == 'musica' %}
+        <div class="musica">🎵</div>
+        <audio src="/archivos/{{ a.nombre_guardado }}" controls preload="metadata"></audio>
+      {% else %}
+        <div class="doc">📄</div>
+      {% endif %}
+      <div class="info">
+        <strong title="{{ a.nombre_original }}">{{ a.nombre_original }}</strong>
+        <span>{{ tamano_legible(a.tamano) }} · {{ a.fecha }}</span>
+        <div class="acciones">
+          <a href="/archivos/{{ a.nombre_guardado }}" download="{{ a.nombre_original }}">Descargar</a>
+          <form action="/eliminar/{{ a.id }}" method="post" onsubmit="return confirm('¿Eliminar {{ a.nombre_original }}?')">
+            <button type="submit" class="eliminar">Eliminar</button>
+          </form>
+        </div>
+      </div>
+    </article>
+    {% endfor %}
+  </section>
+  {% else %}
+  <p class="vacio">Todavía no hay nada aquí. Sube tu primera foto, canción o video arriba 👆</p>
+  {% endif %}
+</main>
+
+<footer>Mi Archivo · corre en tu PC, tus archivos no salen a internet</footer>
+</body>
+</html>
