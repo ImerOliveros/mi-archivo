@@ -7,9 +7,19 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
-<header>
-  <h1>📁 Mi Archivo</h1>
-  <p>Tu música, fotos, videos y documentos. Todo tuyo, sin suscripciones.</p>
+<header class="hero">
+  <div class="hero-inner">
+    <div class="logo">📁</div>
+    <div>
+      <h1>Mi Archivo</h1>
+      <p>Tu música, fotos, videos y documentos. Todo tuyo, sin suscripciones.</p>
+    </div>
+    <div class="stats">
+      <span><strong>{{ total }}</strong> archivos</span>
+      <span><strong>{{ total_musica }}</strong> canciones</span>
+      <span><strong>{{ playlists|length }}</strong> listas</span>
+    </div>
+  </div>
 </header>
 
 <main>
@@ -26,33 +36,81 @@
         <small>Fotos, videos, música, documentos... puedes elegir varios a la vez</small>
         <input type="file" name="archivos" multiple required>
       </label>
-      <button type="submit">Guardar en Mi Archivo</button>
+      <button type="submit" class="btn-principal">Guardar en Mi Archivo</button>
     </form>
   </section>
+
+  <section class="listas">
+    <div class="listas-head">
+      <h2>🎧 Mis listas</h2>
+      <form action="/playlists/crear" method="post" class="crear-lista">
+        <input type="text" name="nombre" placeholder="Nueva lista, ej. Para entrenar..." maxlength="60" required>
+        <button type="submit">Crear lista</button>
+      </form>
+    </div>
+    {% if playlists %}
+    <div class="lista-pastillas">
+      <a href="/" class="{{ 'activo' if not playlist_actual else '' }}">Todo</a>
+      {% for p in playlists %}
+      <span class="lista-item {{ 'activo' if playlist_actual and playlist_actual.id == p.id else '' }}">
+        <a href="/?playlist={{ p.id }}">🎵 {{ p.nombre }} <em>({{ p.total }})</em></a>
+        <form action="/playlists/{{ p.id }}/eliminar" method="post" onsubmit="return confirm('¿Eliminar la lista “{{ p.nombre }}”? Las canciones no se borran.')">
+          <button type="submit" title="Eliminar lista">×</button>
+        </form>
+      </span>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="ayuda">Crea tu primera lista arriba y luego agrega canciones desde cada tarjeta de música.</p>
+    {% endif %}
+  </section>
+
+  {% if playlist_actual %}
+  <section class="banner-lista">
+    <div>
+      <small>Lista de reproducción</small>
+      <h2>{{ playlist_actual.nombre }}</h2>
+      <p>{{ archivos|length }} canción(es) · al terminar una, suena la siguiente sola</p>
+    </div>
+    <div class="banner-acciones">
+      {% if archivos %}<button type="button" class="btn-principal" id="reproducir-lista">▶ Reproducir lista</button>{% endif %}
+      <a href="/" class="btn-fantasma">Volver a todo</a>
+    </div>
+  </section>
+  {% elif filtro == 'musica' and archivos %}
+  <section class="banner-lista">
+    <div>
+      <small>Toda tu música</small>
+      <h2>{{ archivos|length }} canción(es)</h2>
+      <p>Al terminar una, suena la siguiente sola</p>
+    </div>
+    <button type="button" class="btn-principal" id="reproducir-lista">▶ Reproducir todo</button>
+  </section>
+  {% endif %}
 
   <section class="filtros">
     <form method="get" class="buscador">
       <input type="search" name="q" placeholder="Buscar por nombre..." value="{{ q }}">
-      <input type="hidden" name="filtro" value="{{ filtro }}">
+      {% if playlist_actual %}<input type="hidden" name="playlist" value="{{ playlist_actual.id }}">{% endif %}
       <button type="submit">Buscar</button>
     </form>
     <div class="pastillas">
       {% for f, etiqueta in [('todos','Todo'), ('foto','📷 Fotos'), ('video','🎬 Videos'), ('musica','🎵 Música'), ('documento','📄 Documentos'), ('otro','📦 Otros')] %}
-        <a href="/?filtro={{ f }}{% if q %}&q={{ q }}{% endif %}" class="{{ 'activo' if filtro == f else '' }}">{{ etiqueta }}</a>
+        <a href="/?filtro={{ f }}{% if q %}&q={{ q }}{% endif %}" class="{{ 'activo' if filtro == f and not playlist_actual else '' }}">{{ etiqueta }}</a>
       {% endfor %}
     </div>
   </section>
 
   {% if archivos %}
-  <section class="grid">
+  <section class="grid" id="grid">
     {% for a in archivos %}
-    <article class="tarjeta">
+    <article class="tarjeta" data-tipo="{{ a.tipo }}">
       {% if a.tipo == 'foto' %}
         <img src="/archivos/{{ a.nombre_guardado }}" alt="{{ a.nombre_original }}" loading="lazy">
       {% elif a.tipo == 'video' %}
         <video src="/archivos/{{ a.nombre_guardado }}" controls preload="metadata"></video>
       {% elif a.tipo == 'musica' %}
-        <div class="musica">🎵</div>
+        <div class="musica"><span>🎵</span><em class="sonando-ahora">♪ Sonando...</em></div>
         <audio src="/archivos/{{ a.nombre_guardado }}" controls preload="metadata"></audio>
       {% else %}
         <div class="doc">📄</div>
@@ -60,9 +118,27 @@
       <div class="info">
         <strong title="{{ a.nombre_original }}">{{ a.nombre_original }}</strong>
         <span>{{ tamano_legible(a.tamano) }} · {{ a.fecha }}</span>
+        {% if a.tipo == 'musica' %}
+          {% if playlist_actual %}
+          <form action="/playlists/{{ playlist_actual.id }}/quitar/{{ a.id }}" method="post">
+            <button type="submit" class="quitar">Quitar de esta lista</button>
+          </form>
+          {% elif playlists %}
+          <form action="/playlists/agregar" method="post" class="agregar-lista">
+            <input type="hidden" name="archivo_id" value="{{ a.id }}">
+            <input type="hidden" name="next" value="{{ request.full_path }}">
+            <select name="playlist_id" required>
+              <option value="" disabled selected>Agregar a lista...</option>
+              {% for p in playlists %}<option value="{{ p.id }}">{{ p.nombre }}</option>{% endfor %}
+            </select>
+            <button type="submit">＋</button>
+          </form>
+          {% endif %}
+        {% endif %}
         <div class="acciones">
           <a href="/archivos/{{ a.nombre_guardado }}" download="{{ a.nombre_original }}">Descargar</a>
           <form action="/eliminar/{{ a.id }}" method="post" onsubmit="return confirm('¿Eliminar {{ a.nombre_original }}?')">
+            <input type="hidden" name="next" value="{{ request.full_path }}">
             <button type="submit" class="eliminar">Eliminar</button>
           </form>
         </div>
@@ -71,10 +147,14 @@
     {% endfor %}
   </section>
   {% else %}
-  <p class="vacio">Todavía no hay nada aquí. Sube tu primera foto, canción o video arriba 👆</p>
+  <p class="vacio">
+    {% if playlist_actual %}Esta lista todavía no tiene canciones. Agrega unas desde el filtro de Música 👆
+    {% else %}Todavía no hay nada aquí. Sube tu primera foto, canción o video arriba 👆{% endif %}
+  </p>
   {% endif %}
 </main>
 
 <footer>Mi Archivo · corre en tu PC, tus archivos no salen a internet</footer>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

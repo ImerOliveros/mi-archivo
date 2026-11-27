@@ -37,6 +37,8 @@ Para saber tu IP en Windows: `ipconfig` — busca IPv4.
 - Buscador por nombre
 - Ver fotos, reproducir video y música sin salir de la página
 - Descargar y eliminar archivos
+- Listas de reproducción: crea listas, agrega canciones y quítalas cuando quieras
+- Reproducción continua: al terminar una canción suena la siguiente sola, en una lista o en el filtro de Música
 
 ## Dónde se guardan las cosas
 

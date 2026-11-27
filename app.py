@@ -3,6 +3,9 @@ Mi Archivo - tu biblioteca personal en local.
 Guarda fotos, videos, música y documentos en tu PC
 y míralos / escúchalos desde el navegador, sin suscripciones.
 
+Listas de reproducción: crea listas, agrega canciones
+y al terminar una suena la siguiente sola.
+
 Para correrla:
     pip install -r requirements.txt
     python app.py
@@ -63,6 +66,21 @@ def init_db():
             fecha TEXT NOT NULL
         )
     """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS playlists (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            nombre TEXT NOT NULL,
+            fecha TEXT NOT NULL
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS playlist_items (
+            playlist_id INTEGER NOT NULL,
+            archivo_id INTEGER NOT NULL,
+            orden INTEGER NOT NULL,
+            PRIMARY KEY (playlist_id, archivo_id)
+        )
+    """)
     conn.commit()
     conn.close()
 
@@ -82,27 +100,57 @@ def tamano_legible(n):
 def index():
     filtro = request.args.get("filtro", "todos")
     q = request.args.get("q", "").strip()
+    playlist_id = request.args.get("playlist", type=int)
 
     conn = get_db()
-    if q:
+    playlists = conn.execute(
+        """SELECT p.*, COUNT(i.archivo_id) AS total
+           FROM playlists p
+           LEFT JOIN playlist_items i ON i.playlist_id = p.id
+           GROUP BY p.id ORDER BY p.id DESC"""
+    ).fetchall()
+
+    playlist_actual = None
+    if playlist_id:
+        playlist_actual = conn.execute(
+            "SELECT * FROM playlists WHERE id = ?", (playlist_id,)
+        ).fetchone()
+        if playlist_actual:
+            archivos = conn.execute(
+                """SELECT a.* FROM archivos a
+                   JOIN playlist_items i ON i.archivo_id = a.id
+                   WHERE i.playlist_id = ?
+                   ORDER BY i.orden ASC""",
+                (playlist_id,),
+            ).fetchall()
+        else:
+            archivos = []
+    elif q:
         archivos = conn.execute(
             "SELECT * FROM archivos WHERE nombre_original LIKE ? ORDER BY fecha DESC",
             (f"%{q}%",),
         ).fetchall()
     else:
         archivos = conn.execute("SELECT * FROM archivos ORDER BY fecha DESC").fetchall()
+
+    total = conn.execute("SELECT COUNT(*) AS n FROM archivos").fetchone()["n"]
+    total_musica = conn.execute(
+        "SELECT COUNT(*) AS n FROM archivos WHERE tipo = 'musica'"
+    ).fetchone()["n"]
     conn.close()
 
-    if filtro != "todos":
+    if not playlist_actual and filtro != "todos":
         archivos = [a for a in archivos if a["tipo"] == filtro]
 
-    # Contadores por tipo
-    conteo = {"todos": len(archivos)}
     return render_template(
         "index.html",
         archivos=archivos,
         filtro=filtro,
         q=q,
+        playlists=playlists,
+        playlist_actual=playlist_actual,
+        total=total,
+        total_musica=total_musica,
         tamano_legible=tamano_legible,
     )
 
@@ -148,10 +196,89 @@ def eliminar(id):
         ruta = os.path.join(app.config["UPLOAD_FOLDER"], row["nombre_guardado"])
         if os.path.exists(ruta):
             os.remove(ruta)
+        conn.execute("DELETE FROM playlist_items WHERE archivo_id = ?", (id,))
         conn.execute("DELETE FROM archivos WHERE id = ?", (id,))
         conn.commit()
         flash(f"Se eliminó {row['nombre_original']}.")
     conn.close()
+    return redirect(request.form.get("next") or url_for("index"))
+
+
+# --- Listas de reproducción ---
+
+@app.route("/playlists/crear", methods=["POST"])
+def crear_playlist():
+    nombre = (request.form.get("nombre") or "").strip()
+    if not nombre:
+        flash("Ponle un nombre a la lista.")
+        return redirect(url_for("index"))
+    conn = get_db()
+    cur = conn.execute(
+        "INSERT INTO playlists (nombre, fecha) VALUES (?, ?)",
+        (nombre, datetime.now().strftime("%Y-%m-%d %H:%M")),
+    )
+    conn.commit()
+    playlist_id = cur.lastrowid
+    conn.close()
+    flash(f"Lista “{nombre}” creada. Ahora agrega canciones.")
+    return redirect(url_for("index", playlist=playlist_id))
+
+
+@app.route("/playlists/agregar", methods=["POST"])
+def agregar_a_playlist():
+    playlist_id = request.form.get("playlist_id", type=int)
+    archivo_id = request.form.get("archivo_id", type=int)
+    siguiente = request.form.get("next") or url_for("index")
+    if not playlist_id or not archivo_id:
+        flash("Elige una lista para agregar la canción.")
+        return redirect(siguiente)
+    conn = get_db()
+    existe = conn.execute(
+        "SELECT 1 FROM archivos WHERE id = ? AND tipo = 'musica'", (archivo_id,)
+    ).fetchone()
+    if not existe:
+        conn.close()
+        flash("Solo se pueden agregar canciones a una lista.")
+        return redirect(siguiente)
+    ultimo = conn.execute(
+        "SELECT COALESCE(MAX(orden), 0) AS m FROM playlist_items WHERE playlist_id = ?",
+        (playlist_id,),
+    ).fetchone()["m"]
+    conn.execute(
+        "INSERT OR IGNORE INTO playlist_items (playlist_id, archivo_id, orden) VALUES (?, ?, ?)",
+        (playlist_id, archivo_id, ultimo + 1),
+    )
+    conn.commit()
+    nombre = conn.execute(
+        "SELECT nombre FROM playlists WHERE id = ?", (playlist_id,)
+    ).fetchone()
+    conn.close()
+    flash(f"Canción agregada a “{nombre['nombre']}”." if nombre else "Canción agregada.")
+    return redirect(siguiente)
+
+
+@app.route("/playlists/<int:playlist_id>/quitar/<int:archivo_id>", methods=["POST"])
+def quitar_de_playlist(playlist_id, archivo_id):
+    conn = get_db()
+    conn.execute(
+        "DELETE FROM playlist_items WHERE playlist_id = ? AND archivo_id = ?",
+        (playlist_id, archivo_id),
+    )
+    conn.commit()
+    conn.close()
+    return redirect(url_for("index", playlist=playlist_id))
+
+
+@app.route("/playlists/<int:playlist_id>/eliminar", methods=["POST"])
+def eliminar_playlist(playlist_id):
+    conn = get_db()
+    row = conn.execute("SELECT nombre FROM playlists WHERE id = ?", (playlist_id,)).fetchone()
+    conn.execute("DELETE FROM playlist_items WHERE playlist_id = ?", (playlist_id,))
+    conn.execute("DELETE FROM playlists WHERE id = ?", (playlist_id,))
+    conn.commit()
+    conn.close()
+    if row:
+        flash(f"Se eliminó la lista “{row['nombre']}”. Las canciones siguen en tu archivo.")
     return redirect(url_for("index"))
 
 
