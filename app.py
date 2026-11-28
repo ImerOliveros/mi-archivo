@@ -6,19 +6,29 @@ y míralos / escúchalos desde el navegador, sin suscripciones.
 Listas de reproducción: crea listas, agrega canciones
 y al terminar una suena la siguiente sola.
 
+Cuentas: cada persona se registra, inicia sesión y ve
+SOLO sus archivos y sus listas. El primer usuario
+registrado es el administrador y hereda los archivos
+que ya existían sin dueño.
+
 Para correrla:
     pip install -r requirements.txt
     python app.py
 
 Luego abre http://localhost:5000
 Desde el celular (misma WiFi): http://<IP-de-tu-PC>:5000
+
+En internet (PythonAnywhere): ver wsgi.py y el README.
 """
 import os
+import re
 import sqlite3
 import uuid
 from datetime import datetime
+from functools import wraps
 
-from flask import Flask, render_template, request, redirect, url_for, send_from_directory, flash
+from flask import Flask, render_template, request, redirect, url_for, send_from_directory, flash, session, abort
+from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -30,7 +40,9 @@ os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 app = Flask(__name__)
 app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
 app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024 * 1024  # 1 GB por archivo
-app.secret_key = "mi-archivo-local"  # solo para mensajes flash, app local
+# En producción se pone con la variable de entorno SECRET_KEY.
+# El valor de aquí es solo el fallback para uso local.
+app.secret_key = os.environ.get("SECRET_KEY", "mi-archivo-local")
 
 EXTENSIONES = {
     "foto": {"jpg", "jpeg", "png", "gif", "webp", "heic"},
@@ -38,6 +50,8 @@ EXTENSIONES = {
     "musica": {"mp3", "wav", "flac", "ogg", "m4a"},
     "documento": {"pdf", "doc", "docx", "txt", "xls", "xlsx", "ppt", "pptx", "zip", "rar"},
 }
+
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def detectar_tipo(nombre):
@@ -54,8 +68,23 @@ def get_db():
     return conn
 
 
+def _tiene_columna(conn, tabla, columna):
+    filas = conn.execute(f"PRAGMA table_info({tabla})").fetchall()
+    return any(f["name"] == columna for f in filas)
+
+
 def init_db():
     conn = get_db()
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS usuarios (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            nombre TEXT NOT NULL,
+            email TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL,
+            es_admin INTEGER NOT NULL DEFAULT 0,
+            fecha TEXT NOT NULL
+        )
+    """)
     conn.execute("""
         CREATE TABLE IF NOT EXISTS archivos (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -81,6 +110,13 @@ def init_db():
             PRIMARY KEY (playlist_id, archivo_id)
         )
     """)
+    # Migración: las bases viejas no tienen usuario_id. Se agrega
+    # solo si falta; las filas viejas quedan con NULL hasta que el
+    # primer usuario se registra y las adopta.
+    if not _tiene_columna(conn, "archivos", "usuario_id"):
+        conn.execute("ALTER TABLE archivos ADD COLUMN usuario_id INTEGER")
+    if not _tiene_columna(conn, "playlists", "usuario_id"):
+        conn.execute("ALTER TABLE playlists ADD COLUMN usuario_id INTEGER")
     conn.commit()
     conn.close()
 
@@ -96,8 +132,125 @@ def tamano_legible(n):
     return f"{n:.1f} TB"
 
 
+# --- Sesión ---
+
+def usuario_actual():
+    uid = session.get("usuario_id")
+    if not uid:
+        return None
+    conn = get_db()
+    usuario = conn.execute("SELECT * FROM usuarios WHERE id = ?", (uid,)).fetchone()
+    conn.close()
+    return usuario
+
+
+def login_requerido(f):
+    @wraps(f)
+    def decorada(*args, **kwargs):
+        if not usuario_actual():
+            return redirect(url_for("login"))
+        return f(*args, **kwargs)
+    return decorada
+
+
+@app.before_request
+def exigir_sesion():
+    # Rutas públicas: acceso, registro y archivos estáticos.
+    # Todo lo demás exige sesión con un usuario que exista:
+    # si la sesión quedó con un usuario eliminado, se limpia
+    # y se manda a iniciar sesión en vez de romper con un 500.
+    if request.endpoint in ("login", "registro", "static"):
+        return
+    if request.endpoint is None:
+        return redirect(url_for("login"))
+    if not usuario_actual():
+        session.clear()
+        return redirect(url_for("login"))
+
+
+# --- Acceso y registro ---
+
+@app.route("/registro", methods=["GET", "POST"])
+def registro():
+    if usuario_actual():
+        return redirect(url_for("index"))
+    session.pop("usuario_id", None)  # sesión obsoleta (usuario eliminado)
+    if request.method == "POST":
+        nombre = (request.form.get("nombre") or "").strip()
+        email = (request.form.get("email") or "").strip().lower()
+        contrasena = request.form.get("contrasena") or ""
+        if not nombre:
+            flash("Escribe tu nombre.")
+        elif not EMAIL_RE.match(email):
+            flash("Escribe un correo válido.")
+        elif len(contrasena) < 6:
+            flash("La contraseña debe tener al menos 6 caracteres.")
+        else:
+            conn = get_db()
+            existe = conn.execute("SELECT 1 FROM usuarios WHERE email = ?", (email,)).fetchone()
+            if existe:
+                conn.close()
+                flash("Ese correo ya tiene cuenta. Inicia sesión.")
+                return render_template("registro.html")
+            total = conn.execute("SELECT COUNT(*) AS n FROM usuarios").fetchone()["n"]
+            es_admin = 1 if total == 0 else 0
+            cur = conn.execute(
+                "INSERT INTO usuarios (nombre, email, password_hash, es_admin, fecha) VALUES (?, ?, ?, ?, ?)",
+                (nombre, email, generate_password_hash(contrasena), es_admin,
+                 datetime.now().strftime("%Y-%m-%d %H:%M")),
+            )
+            nuevo_id = cur.lastrowid
+            if es_admin:
+                # El primer usuario es el dueño: hereda los archivos
+                # y listas que ya existían sin usuario.
+                conn.execute("UPDATE archivos SET usuario_id = ? WHERE usuario_id IS NULL", (nuevo_id,))
+                conn.execute("UPDATE playlists SET usuario_id = ? WHERE usuario_id IS NULL", (nuevo_id,))
+            conn.commit()
+            conn.close()
+            session["usuario_id"] = nuevo_id
+            if es_admin:
+                flash(f"Bienvenido, {nombre}. Eres el administrador.")
+            else:
+                flash(f"Bienvenido, {nombre}. Tu archivo es solo tuyo.")
+            return redirect(url_for("index"))
+    return render_template("registro.html")
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if usuario_actual():
+        return redirect(url_for("index"))
+    session.pop("usuario_id", None)  # sesión obsoleta (usuario eliminado)
+    if request.method == "POST":
+        email = (request.form.get("email") or "").strip().lower()
+        contrasena = request.form.get("contrasena") or ""
+        conn = get_db()
+        usuario = conn.execute("SELECT * FROM usuarios WHERE email = ?", (email,)).fetchone()
+        conn.close()
+        if not usuario or not check_password_hash(usuario["password_hash"], contrasena):
+            flash("Correo o contraseña incorrectos.")
+            return render_template("login.html")
+        session["usuario_id"] = usuario["id"]
+        flash(f"Qué bueno verte, {usuario['nombre']}.")
+        return redirect(url_for("index"))
+    return render_template("login.html")
+
+
+@app.route("/salir")
+def salir():
+    session.clear()
+    flash("Sesión cerrada.")
+    return redirect(url_for("login"))
+
+
+# --- Página principal (solo lo del usuario actual) ---
+
 @app.route("/")
 def index():
+    usuario = usuario_actual()
+    if not usuario:
+        return redirect(url_for("login"))
+    uid = usuario["id"]
     filtro = request.args.get("filtro", "todos")
     q = request.args.get("q", "").strip()
     playlist_id = request.args.get("playlist", type=int)
@@ -107,35 +260,43 @@ def index():
         """SELECT p.*, COUNT(i.archivo_id) AS total
            FROM playlists p
            LEFT JOIN playlist_items i ON i.playlist_id = p.id
-           GROUP BY p.id ORDER BY p.id DESC"""
+           WHERE p.usuario_id = ?
+           GROUP BY p.id ORDER BY p.id DESC""",
+        (uid,),
     ).fetchall()
 
     playlist_actual = None
     if playlist_id:
         playlist_actual = conn.execute(
-            "SELECT * FROM playlists WHERE id = ?", (playlist_id,)
+            "SELECT * FROM playlists WHERE id = ? AND usuario_id = ?",
+            (playlist_id, uid),
         ).fetchone()
-        if playlist_actual:
-            archivos = conn.execute(
-                """SELECT a.* FROM archivos a
-                   JOIN playlist_items i ON i.archivo_id = a.id
-                   WHERE i.playlist_id = ?
-                   ORDER BY i.orden ASC""",
-                (playlist_id,),
-            ).fetchall()
-        else:
-            archivos = []
+        if not playlist_actual:
+            conn.close()
+            return redirect(url_for("index"))
+        archivos = conn.execute(
+            """SELECT a.* FROM archivos a
+               JOIN playlist_items i ON i.archivo_id = a.id
+               WHERE i.playlist_id = ? AND a.usuario_id = ?
+               ORDER BY i.orden ASC""",
+            (playlist_id, uid),
+        ).fetchall()
     elif q:
         archivos = conn.execute(
-            "SELECT * FROM archivos WHERE nombre_original LIKE ? ORDER BY fecha DESC",
-            (f"%{q}%",),
+            "SELECT * FROM archivos WHERE usuario_id = ? AND nombre_original LIKE ? ORDER BY fecha DESC",
+            (uid, f"%{q}%"),
         ).fetchall()
     else:
-        archivos = conn.execute("SELECT * FROM archivos ORDER BY fecha DESC").fetchall()
+        archivos = conn.execute(
+            "SELECT * FROM archivos WHERE usuario_id = ? ORDER BY fecha DESC", (uid,)
+        ).fetchall()
 
-    total = conn.execute("SELECT COUNT(*) AS n FROM archivos").fetchone()["n"]
+    total = conn.execute(
+        "SELECT COUNT(*) AS n FROM archivos WHERE usuario_id = ?", (uid,)
+    ).fetchone()["n"]
     total_musica = conn.execute(
-        "SELECT COUNT(*) AS n FROM archivos WHERE tipo = 'musica'"
+        "SELECT COUNT(*) AS n FROM archivos WHERE usuario_id = ? AND tipo = 'musica'",
+        (uid,),
     ).fetchone()["n"]
     conn.close()
 
@@ -152,6 +313,7 @@ def index():
         total=total,
         total_musica=total_musica,
         tamano_legible=tamano_legible,
+        usuario=usuario,
     )
 
 
@@ -162,6 +324,7 @@ def subir():
         flash("Elige al menos un archivo para subir.")
         return redirect(url_for("index"))
 
+    uid = session["usuario_id"]
     conn = get_db()
     subidos = 0
     for f in archivos:
@@ -173,8 +336,8 @@ def subir():
         f.save(ruta)
         tamano = os.path.getsize(ruta)
         conn.execute(
-            "INSERT INTO archivos (nombre_original, nombre_guardado, tipo, tamano, fecha) VALUES (?, ?, ?, ?, ?)",
-            (original, unico, detectar_tipo(original), tamano, datetime.now().strftime("%Y-%m-%d %H:%M")),
+            "INSERT INTO archivos (nombre_original, nombre_guardado, tipo, tamano, fecha, usuario_id) VALUES (?, ?, ?, ?, ?, ?)",
+            (original, unico, detectar_tipo(original), tamano, datetime.now().strftime("%Y-%m-%d %H:%M"), uid),
         )
         subidos += 1
     conn.commit()
@@ -185,22 +348,36 @@ def subir():
 
 @app.route("/archivos/<nombre>")
 def servir_archivo(nombre):
+    conn = get_db()
+    propio = conn.execute(
+        "SELECT 1 FROM archivos WHERE nombre_guardado = ? AND usuario_id = ?",
+        (nombre, session["usuario_id"]),
+    ).fetchone()
+    conn.close()
+    if not propio:
+        abort(404)
     return send_from_directory(app.config["UPLOAD_FOLDER"], nombre)
 
 
 @app.route("/eliminar/<int:id>", methods=["POST"])
 def eliminar(id):
     conn = get_db()
-    row = conn.execute("SELECT * FROM archivos WHERE id = ?", (id,)).fetchone()
-    if row:
-        ruta = os.path.join(app.config["UPLOAD_FOLDER"], row["nombre_guardado"])
-        if os.path.exists(ruta):
-            os.remove(ruta)
-        conn.execute("DELETE FROM playlist_items WHERE archivo_id = ?", (id,))
-        conn.execute("DELETE FROM archivos WHERE id = ?", (id,))
-        conn.commit()
-        flash(f"Se eliminó {row['nombre_original']}.")
+    row = conn.execute(
+        "SELECT * FROM archivos WHERE id = ? AND usuario_id = ?",
+        (id, session["usuario_id"]),
+    ).fetchone()
+    if not row:
+        conn.close()
+        flash("No se encontró ese archivo.")
+        return redirect(url_for("index"))
+    ruta = os.path.join(app.config["UPLOAD_FOLDER"], row["nombre_guardado"])
+    if os.path.exists(ruta):
+        os.remove(ruta)
+    conn.execute("DELETE FROM playlist_items WHERE archivo_id = ?", (id,))
+    conn.execute("DELETE FROM archivos WHERE id = ?", (id,))
+    conn.commit()
     conn.close()
+    flash(f"Se eliminó {row['nombre_original']}.")
     return redirect(request.form.get("next") or url_for("index"))
 
 
@@ -214,8 +391,8 @@ def crear_playlist():
         return redirect(url_for("index"))
     conn = get_db()
     cur = conn.execute(
-        "INSERT INTO playlists (nombre, fecha) VALUES (?, ?)",
-        (nombre, datetime.now().strftime("%Y-%m-%d %H:%M")),
+        "INSERT INTO playlists (nombre, fecha, usuario_id) VALUES (?, ?, ?)",
+        (nombre, datetime.now().strftime("%Y-%m-%d %H:%M"), session["usuario_id"]),
     )
     conn.commit()
     playlist_id = cur.lastrowid
@@ -232,9 +409,18 @@ def agregar_a_playlist():
     if not playlist_id or not archivo_id:
         flash("Elige una lista para agregar la canción.")
         return redirect(siguiente)
+    uid = session["usuario_id"]
     conn = get_db()
+    lista = conn.execute(
+        "SELECT 1 FROM playlists WHERE id = ? AND usuario_id = ?", (playlist_id, uid)
+    ).fetchone()
+    if not lista:
+        conn.close()
+        flash("Esa lista no es tuya.")
+        return redirect(siguiente)
     existe = conn.execute(
-        "SELECT 1 FROM archivos WHERE id = ? AND tipo = 'musica'", (archivo_id,)
+        "SELECT 1 FROM archivos WHERE id = ? AND usuario_id = ? AND tipo = 'musica'",
+        (archivo_id, uid),
     ).fetchone()
     if not existe:
         conn.close()
@@ -260,6 +446,14 @@ def agregar_a_playlist():
 @app.route("/playlists/<int:playlist_id>/quitar/<int:archivo_id>", methods=["POST"])
 def quitar_de_playlist(playlist_id, archivo_id):
     conn = get_db()
+    lista = conn.execute(
+        "SELECT 1 FROM playlists WHERE id = ? AND usuario_id = ?",
+        (playlist_id, session["usuario_id"]),
+    ).fetchone()
+    if not lista:
+        conn.close()
+        flash("Esa lista no es tuya.")
+        return redirect(url_for("index"))
     conn.execute(
         "DELETE FROM playlist_items WHERE playlist_id = ? AND archivo_id = ?",
         (playlist_id, archivo_id),
@@ -272,17 +466,77 @@ def quitar_de_playlist(playlist_id, archivo_id):
 @app.route("/playlists/<int:playlist_id>/eliminar", methods=["POST"])
 def eliminar_playlist(playlist_id):
     conn = get_db()
-    row = conn.execute("SELECT nombre FROM playlists WHERE id = ?", (playlist_id,)).fetchone()
+    row = conn.execute(
+        "SELECT nombre FROM playlists WHERE id = ? AND usuario_id = ?",
+        (playlist_id, session["usuario_id"]),
+    ).fetchone()
+    if not row:
+        conn.close()
+        flash("Esa lista no es tuya.")
+        return redirect(url_for("index"))
     conn.execute("DELETE FROM playlist_items WHERE playlist_id = ?", (playlist_id,))
     conn.execute("DELETE FROM playlists WHERE id = ?", (playlist_id,))
     conn.commit()
     conn.close()
-    if row:
-        flash(f"Se eliminó la lista “{row['nombre']}”. Las canciones siguen en tu archivo.")
+    flash(f"Se eliminó la lista “{row['nombre']}”. Las canciones siguen en tu archivo.")
     return redirect(url_for("index"))
+
+
+# --- Administración (solo el primer usuario) ---
+
+@app.route("/admin")
+def admin():
+    usuario = usuario_actual()
+    if not usuario or not usuario["es_admin"]:
+        flash("Solo el administrador puede entrar ahí.")
+        return redirect(url_for("index"))
+    conn = get_db()
+    usuarios = conn.execute(
+        "SELECT id, nombre, email, es_admin, fecha FROM usuarios ORDER BY id ASC"
+    ).fetchall()
+    conn.close()
+    return render_template("admin.html", usuarios=usuarios, usuario=usuario)
+
+
+@app.route("/admin/eliminar/<int:usuario_id>", methods=["POST"])
+def admin_eliminar_usuario(usuario_id):
+    usuario = usuario_actual()
+    if not usuario or not usuario["es_admin"]:
+        flash("Solo el administrador puede entrar ahí.")
+        return redirect(url_for("index"))
+    if usuario_id == usuario["id"]:
+        flash("No puedes eliminarte a ti mismo.")
+        return redirect(url_for("admin"))
+    conn = get_db()
+    victima = conn.execute("SELECT * FROM usuarios WHERE id = ?", (usuario_id,)).fetchone()
+    if not victima:
+        conn.close()
+        flash("Ese usuario no existe.")
+        return redirect(url_for("admin"))
+    for a in conn.execute(
+        "SELECT nombre_guardado FROM archivos WHERE usuario_id = ?", (usuario_id,)
+    ).fetchall():
+        ruta = os.path.join(app.config["UPLOAD_FOLDER"], a["nombre_guardado"])
+        if os.path.exists(ruta):
+            os.remove(ruta)
+    conn.execute(
+        "DELETE FROM playlist_items WHERE playlist_id IN (SELECT id FROM playlists WHERE usuario_id = ?)",
+        (usuario_id,),
+    )
+    conn.execute(
+        "DELETE FROM playlist_items WHERE archivo_id IN (SELECT id FROM archivos WHERE usuario_id = ?)",
+        (usuario_id,),
+    )
+    conn.execute("DELETE FROM archivos WHERE usuario_id = ?", (usuario_id,))
+    conn.execute("DELETE FROM playlists WHERE usuario_id = ?", (usuario_id,))
+    conn.execute("DELETE FROM usuarios WHERE id = ?", (usuario_id,))
+    conn.commit()
+    conn.close()
+    flash(f"Se eliminó a {victima['nombre']} y todos sus archivos.")
+    return redirect(url_for("admin"))
 
 
 if __name__ == "__main__":
     print("Mi Archivo corriendo en http://localhost:5000")
     print("Desde el celular (misma WiFi): http://<IP-de-tu-PC>:5000")
-    app.run(host="0.0.0.0", port=5000, debug=True)
+    app.run(host="0.0.0.0", port=5000, debug=os.environ.get("FLASK_DEBUG") == "1")

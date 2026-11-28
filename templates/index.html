@@ -7,6 +7,10 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
+<div class="barra-usuario">
+  <span>Hola, <strong>{{ usuario.nombre }}</strong></span>
+  <span>{% if usuario.es_admin %}<a href="/admin">Administrar usuarios</a> · {% endif %}<a href="/salir">Salir</a></span>
+</div>
 <header class="hero">
   <div class="hero-inner">
     <div class="logo">📁</div>
@@ -24,9 +28,9 @@
 
 <main>
   {% with messages = get_flashed_messages() %}
-    {% if messages %}
-      <div class="aviso">{{ messages[0] }}</div>
-    {% endif %}
+    {% for message in messages %}
+      <div class="aviso">{{ message }}</div>
+    {% endfor %}
   {% endwith %}
 
   <section class="subir">
@@ -154,7 +158,7 @@
   {% endif %}
 </main>
 
-<footer>Mi Archivo · corre en tu PC, tus archivos no salen a internet</footer>
+<footer>Mi Archivo · tus archivos son solo tuyos</footer>
 <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

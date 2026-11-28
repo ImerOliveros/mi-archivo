@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Administrar usuarios · Mi Archivo</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<div class="barra-usuario">
+  <span>Hola, <strong>{{ usuario.nombre }}</strong> (administrador)</span>
+  <span><a href="/">Mi Archivo</a> · <a href="/salir">Salir</a></span>
+</div>
+<header class="hero">
+  <div class="hero-inner">
+    <div class="logo">📁</div>
+    <div>
+      <h1>Administrar usuarios</h1>
+      <p>Quiénes usan Mi Archivo. Al eliminar a alguien se borran también todos sus archivos.</p>
+    </div>
+  </div>
+</header>
+
+<main>
+  {% with messages = get_flashed_messages() %}
+    {% for message in messages %}
+      <div class="aviso">{{ message }}</div>
+    {% endfor %}
+  {% endwith %}
+
+  {% if usuarios %}
+  <table class="tabla-admin">
+    <thead>
+      <tr><th>Nombre</th><th>Correo</th><th>Desde</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for u in usuarios %}
+      <tr>
+        <td>{{ u.nombre }}{% if u.es_admin %} <em>(admin)</em>{% endif %}</td>
+        <td>{{ u.email }}</td>
+        <td>{{ u.fecha }}</td>
+        <td>
+          {% if u.id != usuario.id %}
+          <form action="/admin/eliminar/{{ u.id }}" method="post" onsubmit="return confirm('¿Eliminar a {{ u.nombre }}? Se borran todos sus archivos y sus listas.')">
+            <button type="submit" class="eliminar">Eliminar</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="vacio">Todavía no hay usuarios.</p>
+  {% endif %}
+</main>
+
+<footer>Mi Archivo · tus archivos son solo tuyos</footer>
+</body>
+</html>

@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Iniciar sesión · Mi Archivo</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="hero">
+  <div class="hero-inner">
+    <div class="logo">📁</div>
+    <div>
+      <h1>Mi Archivo</h1>
+      <p>Tu música, fotos, videos y documentos. Todo tuyo, sin suscripciones.</p>
+    </div>
+  </div>
+</header>
+
+<main class="auth">
+  {% with messages = get_flashed_messages() %}
+    {% for message in messages %}
+      <div class="aviso">{{ message }}</div>
+    {% endfor %}
+  {% endwith %}
+
+  <section class="auth-tarjeta">
+    <h2>Qué bueno verte</h2>
+    <p class="ayuda">Inicia sesión para ver tus archivos y tus listas.</p>
+    <form method="post" class="auth-form">
+      <label>Correo
+        <input type="email" name="email" required autocomplete="email" placeholder="tu@correo.com">
+      </label>
+      <label>Contraseña
+        <input type="password" name="contrasena" required autocomplete="current-password" placeholder="Tu contraseña">
+      </label>
+      <button type="submit" class="btn-principal">Iniciar sesión</button>
+    </form>
+    <p class="auth-enlace">¿Todavía no tienes cuenta? <a href="/registro">Crea una</a></p>
+  </section>
+</main>
+
+<footer>Mi Archivo · tus archivos son solo tuyos</footer>
+</body>
+</html>

@@ -40,6 +40,35 @@ Para saber tu IP en Windows: `ipconfig` — busca IPv4.
 - Listas de reproducción: crea listas, agrega canciones y quítalas cuando quieras
 - Reproducción continua: al terminar una canción suena la siguiente sola, en una lista o en el filtro de Música
 
+## Cuentas
+
+Cada persona se registra con nombre, correo y contraseña (mínimo 6 caracteres) e inicia sesión para entrar. **Cada quien ve solo sus archivos y sus listas**: nadie ve ni puede borrar lo de otro.
+
+- La **primera cuenta** que se registra es la del **administrador**. Si ya tenías archivos subidos antes de las cuentas, quedan como suyos.
+- El administrador tiene **Administrar usuarios** arriba: ve quiénes usan la app y puede eliminar a un usuario (se borran también todos sus archivos y sus listas). No puede eliminarse a sí mismo.
+- Si entras sin sesión, la app te manda a iniciar sesión.
+
+Las contraseñas se guardan con hash (nunca en texto claro).
+
+## Para ponerla en internet
+
+Con el plan gratis de **PythonAnywhere** (sin gastar dinero):
+
+1. Sube el código a GitHub y clónalo en PythonAnywhere (o sube los archivos con la pestaña Files).
+2. Crea un virtualenv e instala las dependencias:
+   ```bash
+   mkvirtualenv mi-archivo --python=/usr/bin/python3.10
+   pip install -r requirements.txt
+   ```
+3. En la pestaña **Web**, crea una app Flask y edita el **archivo WSGI** para que apunte a este proyecto, con esta línea:
+   ```python
+   from wsgi import application
+   ```
+4. En la misma pestaña Web, agrega la variable de entorno **SECRET_KEY** con una clave larga y secreta (inventada por ti). Sin ella las sesiones usan la clave local y no son seguras.
+5. Recarga la app.
+
+La app en internet **empieza vacía**: los archivos de tu PC no se suben solos. Si quieres tu música ahí, súbela de nuevo desde la página. El plan gratis tiene poco espacio y la app se duerme si nadie la usa un rato (tarda unos segundos en despertar).
+
 ## Dónde se guardan las cosas
 
 - Archivos: carpeta `uploads/`
