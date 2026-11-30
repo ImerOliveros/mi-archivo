@@ -40,6 +40,11 @@
         <small>Fotos, videos, música, documentos... puedes elegir varios a la vez</small>
         <input type="file" name="archivos" multiple required>
       </label>
+      <label class="compartir-opcion">
+        <input type="checkbox" name="compartir" value="1">
+        <span>Compartir con todos los usuarios</span>
+        <small>Si no la marcas, solo tú lo ves. Puedes cambiarlo después en cada archivo.</small>
+      </label>
       <button type="submit" class="btn-principal">Guardar en Mi Archivo</button>
     </form>
   </section>
@@ -122,6 +127,11 @@
       <div class="info">
         <strong title="{{ a.nombre_original }}">{{ a.nombre_original }}</strong>
         <span>{{ tamano_legible(a.tamano) }} · {{ a.fecha }}</span>
+        {% if a.usuario_id != usuario.id %}
+        <span class="dueno">De {{ a.dueno_nombre }} · Compartido contigo</span>
+        {% elif a.compartido %}
+        <span class="insignia-compartido">Compartido con todos</span>
+        {% endif %}
         {% if a.tipo == 'musica' %}
           {% if playlist_actual %}
           <form action="/playlists/{{ playlist_actual.id }}/quitar/{{ a.id }}" method="post">
@@ -141,10 +151,16 @@
         {% endif %}
         <div class="acciones">
           <a href="/archivos/{{ a.nombre_guardado }}" download="{{ a.nombre_original }}">Descargar</a>
+          {% if a.usuario_id == usuario.id %}
+          <form action="/compartir/{{ a.id }}" method="post">
+            <input type="hidden" name="next" value="{{ request.full_path }}">
+            <button type="submit" class="compartir-btn">{{ 'Dejar de compartir' if a.compartido else 'Compartir' }}</button>
+          </form>
           <form action="/eliminar/{{ a.id }}" method="post" onsubmit="return confirm('¿Eliminar {{ a.nombre_original }}?')">
             <input type="hidden" name="next" value="{{ request.full_path }}">
             <button type="submit" class="eliminar">Eliminar</button>
           </form>
+          {% endif %}
         </div>
       </div>
     </article>

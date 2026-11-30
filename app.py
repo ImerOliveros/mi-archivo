@@ -7,9 +7,11 @@ Listas de reproducción: crea listas, agrega canciones
 y al terminar una suena la siguiente sola.
 
 Cuentas: cada persona se registra, inicia sesión y ve
-SOLO sus archivos y sus listas. El primer usuario
-registrado es el administrador y hereda los archivos
-que ya existían sin dueño.
+sus archivos y sus listas, más los archivos que otros
+usuarios marcaron como compartidos. Solo el dueño
+puede eliminar un archivo o cambiar si se comparte.
+El primer usuario registrado es el administrador y
+hereda los archivos que ya existían sin dueño.
 
 Para correrla:
     pip install -r requirements.txt
@@ -117,6 +119,10 @@ def init_db():
         conn.execute("ALTER TABLE archivos ADD COLUMN usuario_id INTEGER")
     if not _tiene_columna(conn, "playlists", "usuario_id"):
         conn.execute("ALTER TABLE playlists ADD COLUMN usuario_id INTEGER")
+    # Archivos compartidos: 1 = lo ven todos los usuarios, 0 = solo el dueño.
+    # Las bases viejas no tienen la columna; se agrega solo si falta.
+    if not _tiene_columna(conn, "archivos", "compartido"):
+        conn.execute("ALTER TABLE archivos ADD COLUMN compartido INTEGER NOT NULL DEFAULT 0")
     conn.commit()
     conn.close()
 
@@ -275,27 +281,34 @@ def index():
             conn.close()
             return redirect(url_for("index"))
         archivos = conn.execute(
-            """SELECT a.* FROM archivos a
+            """SELECT a.*, u.nombre AS dueno_nombre FROM archivos a
+               LEFT JOIN usuarios u ON u.id = a.usuario_id
                JOIN playlist_items i ON i.archivo_id = a.id
-               WHERE i.playlist_id = ? AND a.usuario_id = ?
+               WHERE i.playlist_id = ? AND (a.usuario_id = ? OR a.compartido = 1)
                ORDER BY i.orden ASC""",
             (playlist_id, uid),
         ).fetchall()
     elif q:
         archivos = conn.execute(
-            "SELECT * FROM archivos WHERE usuario_id = ? AND nombre_original LIKE ? ORDER BY fecha DESC",
+            """SELECT a.*, u.nombre AS dueno_nombre FROM archivos a
+               LEFT JOIN usuarios u ON u.id = a.usuario_id
+               WHERE (a.usuario_id = ? OR a.compartido = 1)
+               AND a.nombre_original LIKE ? ORDER BY a.fecha DESC""",
             (uid, f"%{q}%"),
         ).fetchall()
     else:
         archivos = conn.execute(
-            "SELECT * FROM archivos WHERE usuario_id = ? ORDER BY fecha DESC", (uid,)
+            """SELECT a.*, u.nombre AS dueno_nombre FROM archivos a
+               LEFT JOIN usuarios u ON u.id = a.usuario_id
+               WHERE a.usuario_id = ? OR a.compartido = 1
+               ORDER BY a.fecha DESC""", (uid,)
         ).fetchall()
 
     total = conn.execute(
-        "SELECT COUNT(*) AS n FROM archivos WHERE usuario_id = ?", (uid,)
+        "SELECT COUNT(*) AS n FROM archivos WHERE usuario_id = ? OR compartido = 1", (uid,)
     ).fetchone()["n"]
     total_musica = conn.execute(
-        "SELECT COUNT(*) AS n FROM archivos WHERE usuario_id = ? AND tipo = 'musica'",
+        "SELECT COUNT(*) AS n FROM archivos WHERE (usuario_id = ? OR compartido = 1) AND tipo = 'musica'",
         (uid,),
     ).fetchone()["n"]
     conn.close()
@@ -325,6 +338,8 @@ def subir():
         return redirect(url_for("index"))
 
     uid = session["usuario_id"]
+    # Casilla "Compartir con todos" del formulario de subida.
+    compartido = 1 if request.form.get("compartir") else 0
     conn = get_db()
     subidos = 0
     for f in archivos:
@@ -336,27 +351,54 @@ def subir():
         f.save(ruta)
         tamano = os.path.getsize(ruta)
         conn.execute(
-            "INSERT INTO archivos (nombre_original, nombre_guardado, tipo, tamano, fecha, usuario_id) VALUES (?, ?, ?, ?, ?, ?)",
-            (original, unico, detectar_tipo(original), tamano, datetime.now().strftime("%Y-%m-%d %H:%M"), uid),
+            "INSERT INTO archivos (nombre_original, nombre_guardado, tipo, tamano, fecha, usuario_id, compartido) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (original, unico, detectar_tipo(original), tamano, datetime.now().strftime("%Y-%m-%d %H:%M"), uid, compartido),
         )
         subidos += 1
     conn.commit()
     conn.close()
-    flash(f"Se subieron {subidos} archivo(s).")
+    if compartido:
+        flash(f"Se subieron {subidos} archivo(s) y se compartieron con todos.")
+    else:
+        flash(f"Se subieron {subidos} archivo(s). Solo tú los ves.")
     return redirect(url_for("index"))
 
 
 @app.route("/archivos/<nombre>")
 def servir_archivo(nombre):
     conn = get_db()
+    # Se puede ver/descargar/reproducir si es propio o está compartido.
     propio = conn.execute(
-        "SELECT 1 FROM archivos WHERE nombre_guardado = ? AND usuario_id = ?",
-        (nombre, session["usuario_id"]),
+        "SELECT 1 FROM archivos WHERE nombre_guardado = ? AND (usuario_id = ? OR compartido = 1)",
+        (nombre, session.get("usuario_id")),
     ).fetchone()
     conn.close()
     if not propio:
         abort(404)
     return send_from_directory(app.config["UPLOAD_FOLDER"], nombre)
+
+
+@app.route("/compartir/<int:id>", methods=["POST"])
+def compartir(id):
+    # Solo el dueño puede cambiar si su archivo se comparte.
+    conn = get_db()
+    row = conn.execute(
+        "SELECT * FROM archivos WHERE id = ? AND usuario_id = ?",
+        (id, session["usuario_id"]),
+    ).fetchone()
+    if not row:
+        conn.close()
+        flash("No se encontró ese archivo.")
+        return redirect(url_for("index"))
+    nuevo = 0 if row["compartido"] else 1
+    conn.execute("UPDATE archivos SET compartido = ? WHERE id = ?", (nuevo, id))
+    conn.commit()
+    conn.close()
+    if nuevo:
+        flash(f"“{row['nombre_original']}” ahora lo ven todos los usuarios.")
+    else:
+        flash(f"“{row['nombre_original']}” ya no se comparte. Solo tú lo ves.")
+    return redirect(request.form.get("next") or url_for("index"))
 
 
 @app.route("/eliminar/<int:id>", methods=["POST"])
@@ -419,7 +461,7 @@ def agregar_a_playlist():
         flash("Esa lista no es tuya.")
         return redirect(siguiente)
     existe = conn.execute(
-        "SELECT 1 FROM archivos WHERE id = ? AND usuario_id = ? AND tipo = 'musica'",
+        "SELECT 1 FROM archivos WHERE id = ? AND (usuario_id = ? OR compartido = 1) AND tipo = 'musica'",
         (archivo_id, uid),
     ).fetchone()
     if not existe:

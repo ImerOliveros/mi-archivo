@@ -50,6 +50,15 @@ Cada persona se registra con nombre, correo y contraseña (mínimo 6 caracteres)
 
 Las contraseñas se guardan con hash (nunca en texto claro).
 
+## Compartir archivos
+
+Cada archivo es privado por defecto: solo lo ve su dueño.
+
+- Al subir, marca **"Compartir con todos los usuarios"** si quieres que los demás lo vean, lo escuchen, lo vean o lo descarguen.
+- En cada tarjeta de un archivo tuyo tienes el botón **Compartir / Dejar de compartir** para cambiarlo cuando quieras.
+- Los archivos compartidos de otros se ven con el nombre de quién los subió ("De ... · Compartido contigo") y se pueden agregar a tus propias listas de música.
+- Solo el dueño puede eliminar su archivo o cambiar si se comparte. Los archivos viejos, de antes de esta función, quedan privados.
+
 ## Para ponerla en internet
 
 Con el plan gratis de **PythonAnywhere** (sin gastar dinero):

@@ -72,8 +72,14 @@ main { max-width: 1100px; margin: 0 auto; padding: 0 16px 40px; }
 .agregar-lista select { flex: 1; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--borde); background: #101218; color: #fff; min-width: 0; }
 .agregar-lista button { background: var(--verde); border: 0; border-radius: 10px; width: 36px; font-weight: 800; cursor: pointer; }
 .quitar { background: none; border: 1px solid var(--borde); color: #ffb4b4; border-radius: 10px; padding: 8px; cursor: pointer; text-align: left; }
-.acciones { display: flex; gap: 14px; align-items: center; margin-top: 2px; }
+.acciones { display: flex; gap: 14px; align-items: center; margin-top: 2px; flex-wrap: wrap; }
 .acciones a { color: var(--verde); text-decoration: none; font-size: 14px; font-weight: 600; }
+.compartir-opcion { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; font-size: 14px; font-weight: 600; text-align: center; }
+.compartir-opcion small { display: block; color: var(--muted); font-weight: 400; }
+.compartir-opcion input { margin-top: 2px; }
+.insignia-compartido { color: var(--verde); font-weight: 700; }
+.dueno { color: var(--lila); font-weight: 600; }
+.compartir-btn { background: none; border: 0; color: var(--lila); font-size: 14px; padding: 0; cursor: pointer; font-weight: 600; }
 .eliminar { background: none; border: 0; color: #ff6b6b; font-size: 14px; padding: 0; cursor: pointer; }
 .vacio { text-align: center; color: var(--muted); padding: 44px 0; background: var(--tarjeta); border: 1px dashed var(--borde); border-radius: 18px; }
 footer { text-align: center; color: #666; font-size: 13px; padding: 20px; }
