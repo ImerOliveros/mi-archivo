@@ -53,6 +53,20 @@
     </form>
   </section>
 
+  <section class="importar">
+    <h2>🔗 Importar por enlace</h2>
+    <p class="ayuda">Pega el enlace directo a un archivo MP3, foto o PDF y se descarga y se guarda aquí. Funciona con música gratis como Pixabay Music o Jamendo. Los enlaces de YouTube no se pueden importar.</p>
+    <form action="/importar-url" method="post" class="form-importar">
+      <input type="url" name="url" placeholder="https://.../cancion.mp3" required>
+      <input type="text" name="nombre" placeholder="Nombre para guardarlo (opcional)" maxlength="100">
+      <label class="compartir-opcion">
+        <input type="checkbox" name="compartir" value="1">
+        <span>Compartir con todos los usuarios</span>
+      </label>
+      <button type="submit" class="btn-principal">Importar y guardar</button>
+    </form>
+  </section>
+
   <section class="listas">
     <div class="listas-head">
       <h2>🎧 Mis listas</h2>

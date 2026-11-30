@@ -40,6 +40,7 @@ Para saber tu IP en Windows: `ipconfig` — busca IPv4.
 - Favoritos: marca cualquier archivo con ★, cada usuario tiene sus propios favoritos, y filtrar por ⭐ Favoritos
 - Ordenar por más recientes, nombre A-Z, más grandes o más pequeños
 - Arrastrar y soltar archivos sobre la zona de subida para subirlos más rápido
+- Importar por enlace: pega un enlace directo a un MP3, foto o PDF y se descarga y se guarda en tu archivo (límite 100 MB, sin YouTube ni páginas web)
 - En la portada se ve cuánto espacio llevas usado en tus archivos
 - En música: botones Aleatorio y Repetir en la lista y en toda tu música
 - Descargar y eliminar archivos

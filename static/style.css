@@ -88,6 +88,10 @@ main { max-width: 1100px; margin: 0 auto; padding: 0 16px 40px; }
 .ordenar select { padding: 9px 12px; border-radius: 999px; border: 1px solid var(--borde); background: var(--tarjeta); color: #fff; font-size: 14px; }
 .btn-fantasma.activo { background: var(--verde); color: #06130a; border-color: var(--verde); font-weight: 700; }
 #contador-archivos { margin: 0; }
+.importar { background: var(--tarjeta); border: 1px solid var(--borde); border-radius: 20px; padding: 20px; margin: 8px 0 20px; }
+.importar h2 { margin: 0 0 6px; font-size: 20px; }
+.form-importar { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.form-importar input[type="url"], .form-importar input[type="text"] { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--borde); background: #101218; color: #fff; font-size: 15px; width: 100%; }
 .eliminar { background: none; border: 0; color: #ff6b6b; font-size: 14px; padding: 0; cursor: pointer; }
 .vacio { text-align: center; color: var(--muted); padding: 44px 0; background: var(--tarjeta); border: 1px dashed var(--borde); border-radius: 18px; }
 footer { text-align: center; color: #666; font-size: 13px; padding: 20px; }

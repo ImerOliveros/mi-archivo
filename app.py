@@ -22,9 +22,13 @@ Desde el celular (misma WiFi): http://<IP-de-tu-PC>:5000
 
 En internet (PythonAnywhere): ver wsgi.py y el README.
 """
+import ipaddress
 import os
 import re
 import sqlite3
+import urllib.error
+import urllib.parse
+import urllib.request
 import uuid
 from datetime import datetime
 from functools import wraps
@@ -62,6 +66,70 @@ def detectar_tipo(nombre):
         if ext in exts:
             return tipo
     return "otro"
+
+
+# --- Importar por enlace directo ---
+# Solo enlaces directos a un archivo (por ejemplo un MP3 de Pixabay
+# Music o Jamendo). No se aceptan páginas web ni YouTube: bajar de
+# YouTube va contra sus reglas y esos enlaces no son archivos directos.
+LIMITE_IMPORTAR = 100 * 1024 * 1024  # 100 MB por importación
+DOMINIOS_BLOQUEADOS = {
+    "youtube.com", "www.youtube.com", "m.youtube.com",
+    "music.youtube.com", "youtu.be", "www.youtu.be",
+}
+EXTENSIONES_POR_CONTENT_TYPE = {
+    "audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/wav": "wav",
+    "audio/x-wav": "wav", "audio/flac": "flac", "audio/ogg": "ogg",
+    "audio/mp4": "m4a", "audio/x-m4a": "m4a",
+    "image/jpeg": "jpg", "image/png": "png", "image/gif": "gif",
+    "image/webp": "webp", "video/mp4": "mp4", "video/webm": "webm",
+    "application/pdf": "pdf", "text/plain": "txt",
+}
+EXTENSIONES_PERMITIDAS = set().union(*EXTENSIONES.values())
+
+
+def _validar_url_importacion(url):
+    """Revisa esquema, dominio y que no sea una dirección interna.
+    Devuelve el resultado de urlparse o lanza ValueError con el motivo."""
+    url = (url or "").strip()
+    if not url:
+        raise ValueError("Pega un enlace.")
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError("El enlace debe empezar con http:// o https://")
+    host = (parsed.hostname or "").lower()
+    if not host:
+        raise ValueError("Ese enlace no tiene un dominio válido.")
+    if host in DOMINIOS_BLOQUEADOS or host.endswith(".youtube.com"):
+        raise ValueError(
+            "Los enlaces de YouTube no se pueden importar. "
+            "Usa un enlace directo a un archivo MP3, por ejemplo de Pixabay Music o Jamendo."
+        )
+    if host in ("localhost",) or host.endswith(".localhost"):
+        raise ValueError("No se pueden importar enlaces locales.")
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+            raise ValueError("No se pueden importar enlaces a direcciones internas.")
+    except ValueError as e:
+        # Si el mensaje es el nuestro, se propaga; si no es una IP,
+        # ip_address lanza ValueError y se ignora (es un dominio normal).
+        if "No se pueden importar" in str(e):
+            raise
+    return parsed
+
+
+def _extension_desde_url_o_tipo(parsed, content_type):
+    ext = ""
+    base = os.path.basename(parsed.path or "")
+    if "." in base:
+        posible = base.rsplit(".", 1)[-1].lower()
+        if posible in EXTENSIONES_PERMITIDAS:
+            ext = posible
+    if not ext and content_type:
+        tipo = content_type.split(";")[0].strip().lower()
+        ext = EXTENSIONES_POR_CONTENT_TYPE.get(tipo, "")
+    return ext
 
 
 def get_db():
@@ -393,6 +461,98 @@ def subir():
         flash(f"Se subieron {subidos} archivo(s) y se compartieron con todos.")
     else:
         flash(f"Se subieron {subidos} archivo(s). Solo tú los ves.")
+    return redirect(url_for("index"))
+
+
+@app.route("/importar-url", methods=["POST"])
+def importar_url():
+    url = (request.form.get("url") or "").strip()
+    nombre_dado = (request.form.get("nombre") or "").strip()
+    compartido = 1 if request.form.get("compartir") else 0
+    uid = session["usuario_id"]
+    try:
+        parsed = _validar_url_importacion(url)
+    except ValueError as e:
+        flash(str(e))
+        return redirect(url_for("index"))
+
+    peticion = urllib.request.Request(url, headers={"User-Agent": "MiArchivo/1.0"})
+    try:
+        respuesta = urllib.request.urlopen(peticion, timeout=30)
+    except (urllib.error.URLError, OSError, ValueError):
+        flash("No se pudo descargar ese enlace. Revisa que sea un enlace directo a un archivo.")
+        return redirect(url_for("index"))
+
+    with respuesta:
+        # Si el servidor redirigió a otro dominio, se vuelve a validar.
+        try:
+            _validar_url_importacion(respuesta.geturl())
+        except ValueError as e:
+            flash(str(e))
+            return redirect(url_for("index"))
+        content_type = respuesta.headers.get("Content-Type", "")
+        if content_type.split(";")[0].strip().lower() in ("text/html", "application/xhtml+xml"):
+            flash("Ese enlace es una página web, no un archivo directo. Usa el enlace directo al MP3.")
+            return redirect(url_for("index"))
+        largo = respuesta.headers.get("Content-Length")
+        if largo is not None:
+            try:
+                if int(largo) > LIMITE_IMPORTAR:
+                    flash("Ese archivo pesa más de 100 MB, no se puede importar.")
+                    return redirect(url_for("index"))
+            except ValueError:
+                pass
+        ext = _extension_desde_url_o_tipo(
+            urllib.parse.urlparse(respuesta.geturl()), content_type
+        )
+        if not ext:
+            flash("No se pudo saber qué tipo de archivo es. Usa un enlace que termine en .mp3, .jpg, .pdf, etc.")
+            return redirect(url_for("index"))
+        base_url = secure_filename(os.path.basename(urllib.parse.urlparse(respuesta.geturl()).path or ""))
+        if nombre_dado:
+            original = secure_filename(nombre_dado)
+            if "." not in original:
+                original = f"{original}.{ext}"
+        elif base_url:
+            original = base_url
+            if not original.lower().endswith(f".{ext}"):
+                original = f"{original}.{ext}"
+        else:
+            original = f"archivo.{ext}"
+        unico = f"{uuid.uuid4().hex[:8]}_{original}"
+        ruta = os.path.join(app.config["UPLOAD_FOLDER"], unico)
+        tamano = 0
+        try:
+            with open(ruta, "wb") as destino:
+                while True:
+                    trozo = respuesta.read(8192)
+                    if not trozo:
+                        break
+                    tamano += len(trozo)
+                    if tamano > LIMITE_IMPORTAR:
+                        raise ValueError("demasiado grande")
+                    destino.write(trozo)
+        except (OSError, ValueError):
+            if os.path.exists(ruta):
+                os.remove(ruta)
+            flash("Ese archivo pesa más de 100 MB, no se puede importar.")
+            return redirect(url_for("index"))
+        if tamano == 0:
+            os.remove(ruta)
+            flash("Ese enlace no trajo ningún archivo.")
+            return redirect(url_for("index"))
+
+    conn = get_db()
+    conn.execute(
+        "INSERT INTO archivos (nombre_original, nombre_guardado, tipo, tamano, fecha, usuario_id, compartido) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (original, unico, detectar_tipo(original), tamano, datetime.now().strftime("%Y-%m-%d %H:%M"), uid, compartido),
+    )
+    conn.commit()
+    conn.close()
+    if compartido:
+        flash(f"Se importó “{original}” y se compartió con todos.")
+    else:
+        flash(f"Se importó “{original}”. Ya quedó guardado en tu archivo.")
     return redirect(url_for("index"))
 
 
