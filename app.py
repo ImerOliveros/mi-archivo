@@ -112,6 +112,13 @@ def init_db():
             PRIMARY KEY (playlist_id, archivo_id)
         )
     """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS favoritos (
+            usuario_id INTEGER NOT NULL,
+            archivo_id INTEGER NOT NULL,
+            PRIMARY KEY (usuario_id, archivo_id)
+        )
+    """)
     # Migración: las bases viejas no tienen usuario_id. Se agrega
     # solo si falta; las filas viejas quedan con NULL hasta que el
     # primer usuario se registra y las adopta.
@@ -260,6 +267,15 @@ def index():
     filtro = request.args.get("filtro", "todos")
     q = request.args.get("q", "").strip()
     playlist_id = request.args.get("playlist", type=int)
+    orden = request.args.get("orden", "recientes")
+    if orden not in ("recientes", "nombre", "tamano_desc", "tamano_asc"):
+        orden = "recientes"
+    orden_sql = {
+        "recientes": "a.fecha DESC, a.id DESC",
+        "nombre": "a.nombre_original COLLATE NOCASE ASC",
+        "tamano_desc": "a.tamano DESC",
+        "tamano_asc": "a.tamano ASC",
+    }[orden]
 
     conn = get_db()
     playlists = conn.execute(
@@ -281,27 +297,34 @@ def index():
             conn.close()
             return redirect(url_for("index"))
         archivos = conn.execute(
-            """SELECT a.*, u.nombre AS dueno_nombre FROM archivos a
+            """SELECT a.*, u.nombre AS dueno_nombre,
+               (f.archivo_id IS NOT NULL) AS es_favorito FROM archivos a
                LEFT JOIN usuarios u ON u.id = a.usuario_id
+               LEFT JOIN favoritos f ON f.archivo_id = a.id AND f.usuario_id = ?
                JOIN playlist_items i ON i.archivo_id = a.id
                WHERE i.playlist_id = ? AND (a.usuario_id = ? OR a.compartido = 1)
                ORDER BY i.orden ASC""",
-            (playlist_id, uid),
+            (uid, playlist_id, uid),
         ).fetchall()
     elif q:
         archivos = conn.execute(
-            """SELECT a.*, u.nombre AS dueno_nombre FROM archivos a
+            f"""SELECT a.*, u.nombre AS dueno_nombre,
+               (f.archivo_id IS NOT NULL) AS es_favorito FROM archivos a
                LEFT JOIN usuarios u ON u.id = a.usuario_id
+               LEFT JOIN favoritos f ON f.archivo_id = a.id AND f.usuario_id = ?
                WHERE (a.usuario_id = ? OR a.compartido = 1)
-               AND a.nombre_original LIKE ? ORDER BY a.fecha DESC""",
-            (uid, f"%{q}%"),
+               AND a.nombre_original LIKE ? ORDER BY {orden_sql}""",
+            (uid, uid, f"%{q}%"),
         ).fetchall()
     else:
+        solo_fav = "AND f.archivo_id IS NOT NULL" if filtro == "favoritos" else ""
         archivos = conn.execute(
-            """SELECT a.*, u.nombre AS dueno_nombre FROM archivos a
+            f"""SELECT a.*, u.nombre AS dueno_nombre,
+               (f.archivo_id IS NOT NULL) AS es_favorito FROM archivos a
                LEFT JOIN usuarios u ON u.id = a.usuario_id
-               WHERE a.usuario_id = ? OR a.compartido = 1
-               ORDER BY a.fecha DESC""", (uid,)
+               LEFT JOIN favoritos f ON f.archivo_id = a.id AND f.usuario_id = ?
+               WHERE (a.usuario_id = ? OR a.compartido = 1) {solo_fav}
+               ORDER BY {orden_sql}""", (uid, uid)
         ).fetchall()
 
     total = conn.execute(
@@ -311,9 +334,15 @@ def index():
         "SELECT COUNT(*) AS n FROM archivos WHERE (usuario_id = ? OR compartido = 1) AND tipo = 'musica'",
         (uid,),
     ).fetchone()["n"]
+    total_tamano = conn.execute(
+        "SELECT COALESCE(SUM(tamano), 0) AS n FROM archivos WHERE usuario_id = ?", (uid,)
+    ).fetchone()["n"]
+    total_favoritos = conn.execute(
+        "SELECT COUNT(*) AS n FROM favoritos WHERE usuario_id = ?", (uid,)
+    ).fetchone()["n"]
     conn.close()
 
-    if not playlist_actual and filtro != "todos":
+    if not playlist_actual and filtro not in ("todos", "favoritos"):
         archivos = [a for a in archivos if a["tipo"] == filtro]
 
     return render_template(
@@ -321,10 +350,13 @@ def index():
         archivos=archivos,
         filtro=filtro,
         q=q,
+        orden=orden,
         playlists=playlists,
         playlist_actual=playlist_actual,
         total=total,
         total_musica=total_musica,
+        total_tamano=total_tamano,
+        total_favoritos=total_favoritos,
         tamano_legible=tamano_legible,
         usuario=usuario,
     )
@@ -401,6 +433,34 @@ def compartir(id):
     return redirect(request.form.get("next") or url_for("index"))
 
 
+@app.route("/favorito/<int:id>", methods=["POST"])
+def favorito(id):
+    # Cada usuario marca sus propios favoritos, también en
+    # archivos compartidos de otros. No cambia nada para los demás.
+    uid = session["usuario_id"]
+    conn = get_db()
+    visible = conn.execute(
+        "SELECT nombre_original FROM archivos WHERE id = ? AND (usuario_id = ? OR compartido = 1)",
+        (id, uid),
+    ).fetchone()
+    if not visible:
+        conn.close()
+        flash("No se encontró ese archivo.")
+        return redirect(url_for("index"))
+    ya = conn.execute(
+        "SELECT 1 FROM favoritos WHERE usuario_id = ? AND archivo_id = ?", (uid, id)
+    ).fetchone()
+    if ya:
+        conn.execute("DELETE FROM favoritos WHERE usuario_id = ? AND archivo_id = ?", (uid, id))
+        flash(f"“{visible['nombre_original']}” ya no es favorito.")
+    else:
+        conn.execute("INSERT INTO favoritos (usuario_id, archivo_id) VALUES (?, ?)", (uid, id))
+        flash(f"“{visible['nombre_original']}” marcado como favorito.")
+    conn.commit()
+    conn.close()
+    return redirect(request.form.get("next") or url_for("index"))
+
+
 @app.route("/eliminar/<int:id>", methods=["POST"])
 def eliminar(id):
     conn = get_db()
@@ -416,6 +476,7 @@ def eliminar(id):
     if os.path.exists(ruta):
         os.remove(ruta)
     conn.execute("DELETE FROM playlist_items WHERE archivo_id = ?", (id,))
+    conn.execute("DELETE FROM favoritos WHERE archivo_id = ?", (id,))
     conn.execute("DELETE FROM archivos WHERE id = ?", (id,))
     conn.commit()
     conn.close()
@@ -569,6 +630,11 @@ def admin_eliminar_usuario(usuario_id):
         "DELETE FROM playlist_items WHERE archivo_id IN (SELECT id FROM archivos WHERE usuario_id = ?)",
         (usuario_id,),
     )
+    conn.execute(
+        "DELETE FROM favoritos WHERE archivo_id IN (SELECT id FROM archivos WHERE usuario_id = ?)",
+        (usuario_id,),
+    )
+    conn.execute("DELETE FROM favoritos WHERE usuario_id = ?", (usuario_id,))
     conn.execute("DELETE FROM archivos WHERE usuario_id = ?", (usuario_id,))
     conn.execute("DELETE FROM playlists WHERE usuario_id = ?", (usuario_id,))
     conn.execute("DELETE FROM usuarios WHERE id = ?", (usuario_id,))

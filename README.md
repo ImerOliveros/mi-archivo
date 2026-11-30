@@ -37,6 +37,11 @@ Para saber tu IP en Windows: `ipconfig` — busca IPv4.
 - Buscador por nombre
 - Ver fotos, reproducir video y música sin salir de la página
 - Ver PDF y archivos de texto (TXT) directamente en la página, sin descargarlos; los demás documentos (Word, Excel, etc.) se descargan porque el navegador no los puede mostrar solo
+- Favoritos: marca cualquier archivo con ★, cada usuario tiene sus propios favoritos, y filtrar por ⭐ Favoritos
+- Ordenar por más recientes, nombre A-Z, más grandes o más pequeños
+- Arrastrar y soltar archivos sobre la zona de subida para subirlos más rápido
+- En la portada se ve cuánto espacio llevas usado en tus archivos
+- En música: botones Aleatorio y Repetir en la lista y en toda tu música
 - Descargar y eliminar archivos
 - Listas de reproducción: crea listas, agrega canciones y quítalas cuando quieras
 - Reproducción continua: al terminar una canción suena la siguiente sola, en una lista o en el filtro de Música

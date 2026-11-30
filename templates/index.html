@@ -22,6 +22,8 @@
       <span><strong>{{ total }}</strong> archivos</span>
       <span><strong>{{ total_musica }}</strong> canciones</span>
       <span><strong>{{ playlists|length }}</strong> listas</span>
+      <span><strong>{{ total_favoritos }}</strong> ⭐ favoritos</span>
+      <span><strong>{{ tamano_legible(total_tamano) }}</strong> usados</span>
     </div>
   </div>
 </header>
@@ -33,13 +35,15 @@
     {% endfor %}
   {% endwith %}
 
-  <section class="subir">
-    <form action="/subir" method="post" enctype="multipart/form-data">
+  <section class="subir" id="zona-subir">
+    <form action="/subir" method="post" enctype="multipart/form-data" id="form-subir">
       <label class="drop">
         <span>＋ Subir archivos</span>
         <small>Fotos, videos, música, documentos... puedes elegir varios a la vez</small>
-        <input type="file" name="archivos" multiple required>
+        <small>También puedes arrastrar archivos y soltarlos aquí</small>
+        <input type="file" name="archivos" multiple required id="input-archivos">
       </label>
+      <p class="ayuda" id="contador-archivos"></p>
       <label class="compartir-opcion">
         <input type="checkbox" name="compartir" value="1">
         <span>Compartir con todos los usuarios</span>
@@ -83,6 +87,8 @@
     </div>
     <div class="banner-acciones">
       {% if archivos %}<button type="button" class="btn-principal" id="reproducir-lista">▶ Reproducir lista</button>{% endif %}
+      <button type="button" class="btn-fantasma" id="btn-aleatorio">🔀 Aleatorio</button>
+      <button type="button" class="btn-fantasma" id="btn-repetir">↻ Repetir</button>
       <a href="/" class="btn-fantasma">Volver a todo</a>
     </div>
   </section>
@@ -93,7 +99,11 @@
       <h2>{{ archivos|length }} canción(es)</h2>
       <p>Al terminar una, suena la siguiente sola</p>
     </div>
-    <button type="button" class="btn-principal" id="reproducir-lista">▶ Reproducir todo</button>
+    <div class="banner-acciones">
+      <button type="button" class="btn-principal" id="reproducir-lista">▶ Reproducir todo</button>
+      <button type="button" class="btn-fantasma" id="btn-aleatorio">🔀 Aleatorio</button>
+      <button type="button" class="btn-fantasma" id="btn-repetir">↻ Repetir</button>
+    </div>
   </section>
   {% endif %}
 
@@ -104,10 +114,24 @@
       <button type="submit">Buscar</button>
     </form>
     <div class="pastillas">
-      {% for f, etiqueta in [('todos','Todo'), ('foto','📷 Fotos'), ('video','🎬 Videos'), ('musica','🎵 Música'), ('documento','📄 Documentos'), ('otro','📦 Otros')] %}
-        <a href="/?filtro={{ f }}{% if q %}&q={{ q }}{% endif %}" class="{{ 'activo' if filtro == f and not playlist_actual else '' }}">{{ etiqueta }}</a>
+      {% for f, etiqueta in [('todos','Todo'), ('foto','📷 Fotos'), ('video','🎬 Videos'), ('musica','🎵 Música'), ('documento','📄 Documentos'), ('otro','📦 Otros'), ('favoritos','⭐ Favoritos')] %}
+        <a href="/?filtro={{ f }}{% if q %}&q={{ q }}{% endif %}{% if orden != 'recientes' %}&orden={{ orden }}{% endif %}" class="{{ 'activo' if filtro == f and not playlist_actual else '' }}">{{ etiqueta }}</a>
       {% endfor %}
     </div>
+    {% if not playlist_actual %}
+    <form method="get" class="ordenar">
+      <label>Ordenar:
+        <select name="orden" onchange="this.form.submit()">
+          <option value="recientes" {{ 'selected' if orden == 'recientes' else '' }}>Más recientes</option>
+          <option value="nombre" {{ 'selected' if orden == 'nombre' else '' }}>Nombre A-Z</option>
+          <option value="tamano_desc" {{ 'selected' if orden == 'tamano_desc' else '' }}>Más grandes</option>
+          <option value="tamano_asc" {{ 'selected' if orden == 'tamano_asc' else '' }}>Más pequeños</option>
+        </select>
+      </label>
+      <input type="hidden" name="filtro" value="{{ filtro }}">
+      {% if q %}<input type="hidden" name="q" value="{{ q }}">{% endif %}
+    </form>
+    {% endif %}
   </section>
 
   {% if archivos %}
@@ -158,6 +182,10 @@
           <a href="/archivos/{{ a.nombre_guardado }}" target="_blank" rel="noopener">Ver</a>
           {% endif %}
           <a href="/archivos/{{ a.nombre_guardado }}" download="{{ a.nombre_original }}">Descargar</a>
+          <form action="/favorito/{{ a.id }}" method="post">
+            <input type="hidden" name="next" value="{{ request.full_path }}">
+            <button type="submit" class="favorito-btn" title="{{ 'Quitar de favoritos' if a.es_favorito else 'Marcar como favorito' }}">{{ '★' if a.es_favorito else '☆' }}</button>
+          </form>
           {% if a.usuario_id == usuario.id %}
           <form action="/compartir/{{ a.id }}" method="post">
             <input type="hidden" name="next" value="{{ request.full_path }}">
