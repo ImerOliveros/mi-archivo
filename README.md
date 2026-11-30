@@ -36,6 +36,7 @@ Para saber tu IP en Windows: `ipconfig` — busca IPv4.
 - Filtros: Todo / Fotos / Videos / Música / Documentos / Otros
 - Buscador por nombre
 - Ver fotos, reproducir video y música sin salir de la página
+- Ver PDF y archivos de texto (TXT) directamente en la página, sin descargarlos; los demás documentos (Word, Excel, etc.) se descargan porque el navegador no los puede mostrar solo
 - Descargar y eliminar archivos
 - Listas de reproducción: crea listas, agrega canciones y quítalas cuando quieras
 - Reproducción continua: al terminar una canción suena la siguiente sola, en una lista o en el filtro de Música

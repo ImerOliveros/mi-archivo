@@ -121,6 +121,10 @@
       {% elif a.tipo == 'musica' %}
         <div class="musica"><span>🎵</span><em class="sonando-ahora">♪ Sonando...</em></div>
         <audio src="/archivos/{{ a.nombre_guardado }}" controls preload="metadata"></audio>
+      {% elif a.tipo == 'documento' and a.nombre_original.lower().endswith('.pdf') %}
+        <embed src="/archivos/{{ a.nombre_guardado }}" type="application/pdf" class="visor-pdf">
+      {% elif a.tipo == 'documento' and a.nombre_original.lower().endswith('.txt') %}
+        <iframe src="/archivos/{{ a.nombre_guardado }}" class="visor-pdf visor-txt" title="{{ a.nombre_original }}"></iframe>
       {% else %}
         <div class="doc">📄</div>
       {% endif %}
@@ -150,6 +154,9 @@
           {% endif %}
         {% endif %}
         <div class="acciones">
+          {% if a.nombre_original.lower().endswith('.pdf') or a.nombre_original.lower().endswith('.txt') %}
+          <a href="/archivos/{{ a.nombre_guardado }}" target="_blank" rel="noopener">Ver</a>
+          {% endif %}
           <a href="/archivos/{{ a.nombre_guardado }}" download="{{ a.nombre_original }}">Descargar</a>
           {% if a.usuario_id == usuario.id %}
           <form action="/compartir/{{ a.id }}" method="post">
